@@ -359,3 +359,27 @@ func TestWordWrap(t *testing.T) {
 		}
 	}
 }
+
+// TestWordWrapCP1252Umlauts verifies that CP1252-encoded umlauts survive wrapping
+// through a core font without U+FFFD corruption.
+func TestWordWrapCP1252Umlauts(t *testing.T) {
+	text := DecodeUTF8ToByte("Grüße die Möhren überm Frühstück ändern")
+	lines, err := WordWrap(text, "Helvetica", 12, 60)
+	if err != nil {
+		t.Fatalf("WordWrap error: %v", err)
+	}
+	if len(lines) < 2 {
+		t.Fatalf("expected wrapping into multiple lines, got %d: %v", len(lines), lines)
+	}
+	for i, line := range lines {
+		if bytes.Contains([]byte(line), []byte{0xEF, 0xBF, 0xBD}) {
+			t.Errorf("line %d contains U+FFFD replacement char: %q (bytes: % x)", i, line, []byte(line))
+		}
+	}
+	allLines := strings.Join(lines, "")
+	for _, want := range []byte{0xFC, 0xDF, 0xF6, 0xE4} {
+		if !bytes.Contains([]byte(allLines), []byte{want}) {
+			t.Errorf("expected CP1252 byte 0x%02X in output, not found in: % x", want, []byte(allLines))
+		}
+	}
+}

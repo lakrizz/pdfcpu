@@ -862,10 +862,10 @@ func cjkTextWidth(text, fontName string, fontSize float64) (float64, error) {
 	return width, nil
 }
 
-func wrapCJKRune(ss *[]string, line, space, word, fontName string, c rune, fontSize, maxWidthPoints float64) (
+func wrapCJKRune(ss *[]string, line, space, word, fontName string, c rune, unit string, fontSize, maxWidthPoints float64) (
 	string, string, string, error,
 ) {
-	next := string(c)
+	next := unit
 	width, err := cjkTextWidth(line+space+word+next, fontName, fontSize)
 	if err != nil {
 		return line, space, word, err
@@ -908,18 +908,18 @@ const (
 	wrapInSpace
 )
 
-func wrapTextRune(ss *[]string, line, space, word, fontName string, c rune, fontSize, maxWidthPoints float64) (
+func wrapTextRune(ss *[]string, line, space, word, fontName string, c rune, unit string, fontSize, maxWidthPoints float64) (
 	string, string, string, textWrapState, error,
 ) {
 	if unicode.IsSpace(c) {
-		line, space, err := wrapWord(ss, line, space, word, string(c), fontName, fontSize, maxWidthPoints)
+		line, space, err := wrapWord(ss, line, space, word, unit, fontName, fontSize, maxWidthPoints)
 		return line, space, word, wrapInSpace, err
 	}
 	if len(word) > 0 && canBreakAfterChar(lastRune(word)) && canBreakBeforeChar(c) {
-		line, space, word, err := wrapCJKRune(ss, line, space, word, fontName, c, fontSize, maxWidthPoints)
+		line, space, word, err := wrapCJKRune(ss, line, space, word, fontName, c, unit, fontSize, maxWidthPoints)
 		return line, space, word, wrapInWord, err
 	}
-	return line, space, word + string(c), wrapInWord, nil
+	return line, space, word + unit, wrapInWord, nil
 }
 
 func wrap(lines []string, fontName string, fontSize, maxWidthPoints float64) ([]string, error) {
@@ -927,37 +927,49 @@ func wrap(lines []string, fontName string, fontSize, maxWidthPoints float64) ([]
 
 	var ss []string
 
+	// For core fonts with CP1252-encoded input (invalid UTF-8),
+	// use the original byte substring to avoid U+FFFD corruption.
+	coreFont := len(lines) > 0 && font.IsCoreFont(fontName) && !utf8.ValidString(lines[0])
+
 	for lineIndex, s := range lines {
 
 		var word, space, line string
 
 		wrapState = wrapBeginLine
 
+		byteIdx := 0
 		for _, c := range s {
+			var unit string
+			if coreFont {
+				unit = s[byteIdx : byteIdx+1]
+			} else {
+				unit = string(c)
+			}
+			byteIdx += len(unit)
 
 			switch wrapState {
 
 			case wrapBeginLine:
 				if unicode.IsSpace(c) {
-					line = string(c)
+					line = unit
 					wrapState = wrapLeadingSpace
 				} else {
-					word = string(c)
+					word = unit
 					wrapState = wrapInWord
 				}
 
 			case wrapLeadingSpace:
 				if unicode.IsSpace(c) {
-					line += string(c)
+					line += unit
 				} else {
-					word = string(c)
+					word = unit
 					wrapState = wrapInWord
 				}
 
 			case wrapInWord:
 				var err error
 				line, space, word, wrapState, err = wrapTextRune(
-					&ss, line, space, word, fontName, c, fontSize, maxWidthPoints,
+					&ss, line, space, word, fontName, c, unit, fontSize, maxWidthPoints,
 				)
 				if err != nil {
 					return nil, fmt.Errorf("line %d: %w", lineIndex+1, err)
@@ -965,9 +977,9 @@ func wrap(lines []string, fontName string, fontSize, maxWidthPoints float64) ([]
 
 			case wrapInSpace:
 				if unicode.IsSpace(c) {
-					space += string(c)
+					space += unit
 				} else {
-					word = string(c)
+					word = unit
 					wrapState = wrapInWord
 				}
 			}
